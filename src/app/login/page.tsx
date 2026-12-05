@@ -59,7 +59,7 @@ export default function LoginPage() {
           } else {
             const role = userDoc.data().role;
             if (role === "admin") {
-              document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Strict";
+              document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Lax";
               window.location.href = "/admin/dashboard";
             } else if (role === "provider") {
               window.location.href = "/provider/dashboard";
@@ -91,7 +91,7 @@ export default function LoginPage() {
         const userDoc = await getDoc(doc(db, "users", cred.user.uid));
         const role = userDoc.exists() ? userDoc.data().role : "customer";
         if (role === "admin") {
-          document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Strict";
+          document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Lax";
           window.location.href = "/admin/dashboard";
         } else if (role === "provider") {
           window.location.href = "/provider/dashboard";
@@ -139,7 +139,7 @@ export default function LoginPage() {
       } else {
         const role = userDoc.data().role;
         if (role === "admin") {
-          document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Strict";
+          document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Lax";
           window.location.href = "/admin/dashboard";
         }
         else if (role === "provider") window.location.href = "/provider/dashboard";

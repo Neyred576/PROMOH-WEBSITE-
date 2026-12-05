@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -8,8 +8,15 @@ import { Input } from "@/components/ui/Input";
 import { Eye, EyeOff, ShieldAlert, Shield } from "lucide-react";
 import Image from "next/image";
 import { auth, db } from "@/lib/firebase/client";
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged } from "firebase/auth";
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInWithCustomToken,
+  onAuthStateChanged,
+} from "firebase/auth";
 import { doc, setDoc } from "firebase/firestore";
+
+const ADMIN_EMAILS = ["admin@promoh.com", "superadmin@promoh.com"];
 
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
@@ -22,13 +29,15 @@ export default function AdminLoginPage() {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const isLoggingInRef = useRef(false);
   const router = useRouter();
 
   // Only skip login if BOTH session cookie exists AND Firebase Auth is active as admin
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
+      if (isLoggingInRef.current) return;
       const session = getCookie("admin_session");
-      if (session === "authenticated" && user?.email === "admin@promoh.com") {
+      if (session === "authenticated" && user?.email && ADMIN_EMAILS.includes(user.email)) {
         router.replace("/admin/dashboard");
       } else if (session === "authenticated" && !user) {
         // Clear stale cookie
@@ -42,6 +51,7 @@ export default function AdminLoginPage() {
     e.preventDefault();
     setError("");
     setLoading(true);
+    isLoggingInRef.current = true;
 
     try {
       const res = await fetch("/api/admin/verify", {
@@ -50,31 +60,81 @@ export default function AdminLoginPage() {
         body: JSON.stringify({ password }),
       });
 
-      if (res.ok) {
-        // Set secure cookie valid for 8 hours
-        document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Strict";
+      const data = await res.json().catch(() => ({}));
 
-        // Ensure Firebase Auth session is active as admin so Firestore real-time snapshots work
+      if (!res.ok) {
+        setError(data?.error || "Incorrect master password. Please try again.");
+        setLoading(false);
+        isLoggingInRef.current = false;
+        return;
+      }
+
+      // Establish Firebase Auth session as admin so Firestore real-time snapshots and rules succeed
+      let signedInUser = null;
+      if (data?.customToken) {
         try {
-          await signInWithEmailAndPassword(auth, "admin@promoh.com", password);
+          const cred = await signInWithCustomToken(auth, data.customToken);
+          signedInUser = cred.user;
+        } catch (tokenErr) {
+          console.warn("Custom token sign-in failed, falling back to password auth:", tokenErr);
+        }
+      }
+
+      if (!signedInUser) {
+        try {
+          const cred = await signInWithEmailAndPassword(auth, "admin@promoh.com", password);
+          signedInUser = cred.user;
         } catch (authErr: any) {
           if (authErr.code === "auth/user-not-found" || authErr.code === "auth/invalid-credential") {
             try {
-              await createUserWithEmailAndPassword(auth, "admin@promoh.com", password);
-            } catch {
-              // Ignore if already created or fallback
+              const cred = await createUserWithEmailAndPassword(auth, "admin@promoh.com", password);
+              signedInUser = cred.user;
+            } catch (createErr: any) {
+              console.error("Admin Firebase Auth error:", createErr);
+              setError(
+                createErr?.code === "auth/email-already-in-use"
+                  ? "Master password verified, but the admin Firebase account password does not match. Ensure FIREBASE_PRIVATE_KEY is configured in deployment or update the admin@promoh.com password in Firebase Console."
+                  : `Firebase authentication failed (${createErr?.code || "unknown error"}). Please try again.`
+              );
+              setLoading(false);
+              isLoggingInRef.current = false;
+              return;
             }
+          } else {
+            console.error("Admin Firebase Auth error:", authErr);
+            setError(`Firebase authentication failed (${authErr?.code || "unknown error"}). Please try again.`);
+            setLoading(false);
+            isLoggingInRef.current = false;
+            return;
           }
         }
-
-        router.push("/admin/dashboard");
-      } else {
-        setError("Incorrect master password. Please try again.");
-        setLoading(false);
       }
+
+      if (!signedInUser?.email || !ADMIN_EMAILS.includes(signedInUser.email)) {
+        setError("Could not establish admin session. Please refresh and try again.");
+        setLoading(false);
+        isLoggingInRef.current = false;
+        return;
+      }
+
+      await setDoc(
+        doc(db, "users", signedInUser.uid),
+        {
+          email: signedInUser.email,
+          role: "admin",
+          displayName: "System Administrator",
+        },
+        { merge: true }
+      ).catch(() => {});
+
+      // Set session cookie valid for 8 hours (SameSite=Lax works cleanly across external links)
+      document.cookie = "admin_session=authenticated; path=/; max-age=28800; SameSite=Lax";
+      isLoggingInRef.current = false;
+      router.push("/admin/dashboard");
     } catch {
-      setError("Network error. Please try again.");
+      setError("Network error. Please check your connection and try again.");
       setLoading(false);
+      isLoggingInRef.current = false;
     }
   };
 

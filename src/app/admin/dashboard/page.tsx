@@ -129,7 +129,11 @@ function isUserOnline(user: { isOnline?: boolean; lastSeen?: unknown }): boolean
  * If not authenticated, redirects to the admin login portal.
  */
 async function ensureAdminAuth(): Promise<void> {
-  if (auth.currentUser && auth.currentUser.email === "admin@promoh.com") {
+  if (
+    auth.currentUser &&
+    (auth.currentUser.email === "admin@promoh.com" ||
+      auth.currentUser.email === "superadmin@promoh.com")
+  ) {
     return;
   }
   if (typeof window !== "undefined") {

@@ -78,6 +78,14 @@ export function rateLimit(
  * Helper to extract client IP from NextRequest.
  */
 export function getClientIp(req: Request): string {
+  const nfIp = req.headers.get("x-nf-client-connection-ip");
+  if (nfIp) {
+    return nfIp.trim();
+  }
+  const cfIp = req.headers.get("cf-connecting-ip");
+  if (cfIp) {
+    return cfIp.trim();
+  }
   const forwardedFor = req.headers.get("x-forwarded-for");
   if (forwardedFor) {
     return forwardedFor.split(",")[0].trim();

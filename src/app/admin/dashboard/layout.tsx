@@ -28,6 +28,8 @@ import { auth, db } from "@/lib/firebase/client";
 import { signOut, onAuthStateChanged } from "firebase/auth";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 
+const ADMIN_EMAILS = ["admin@promoh.com", "superadmin@promoh.com"];
+
 function getCookie(name: string): string | null {
   if (typeof document === "undefined") return null;
   const match = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
@@ -119,7 +121,7 @@ export default function AdminDashboardLayout({
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       const session = getCookie("admin_session");
-      if (session === "authenticated" && user?.email === "admin@promoh.com") {
+      if (session === "authenticated" && user?.email && ADMIN_EMAILS.includes(user.email)) {
         setAuthorized(true);
       } else {
         document.cookie = "admin_session=; path=/; expires=Thu, 01 Jan 1970 00:00:01 GMT;";
