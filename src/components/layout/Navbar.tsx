@@ -59,6 +59,10 @@ export default function Navbar() {
         </Link>
         <div className="hidden md:flex items-center gap-6 font-semibold text-sm text-secondary-600">
           <Link href="/search" className="hover:text-primary-600 hover:-translate-y-0.5 transition-all">Find Professionals</Link>
+          <Link href="/instant-request" className="text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-full flex items-center gap-1.5 transition-all">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            ⚡ Instant Pro
+          </Link>
           <Link href="/online-jobs" className="hover:text-primary-600 hover:-translate-y-0.5 transition-all">Online Jobs</Link>
           <Link href="/register/provider" className="hover:text-primary-600 hover:-translate-y-0.5 transition-all">Become a Provider</Link>
           {user && user.role !== "admin" ? (
@@ -96,6 +100,7 @@ export default function Navbar() {
       {mobileOpen && (
         <div className="md:hidden bg-white border-t px-4 py-4 space-y-3">
           <Link href="/search" className="block py-2 hover:text-primary-600" onClick={() => setMobileOpen(false)}>Find Professionals</Link>
+          <Link href="/instant-request" className="block py-2 px-3 rounded-xl bg-emerald-50 text-emerald-700 font-bold hover:bg-emerald-100" onClick={() => setMobileOpen(false)}>⚡ Instant Pro Near Me</Link>
           <Link href="/online-jobs" className="block py-2 hover:text-primary-600" onClick={() => setMobileOpen(false)}>Online Jobs</Link>
           <Link href="/provider/register" className="block py-2 hover:text-primary-600" onClick={() => setMobileOpen(false)}>Become a Provider</Link>
           {user && user.role !== "admin" ? (

@@ -36,7 +36,7 @@ function validatePassword(password: string) {
 }
 
 export default function CustomerRegisterPage() {
-  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", password: "", confirmPassword: "", country: "US" });
+  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", password: "", confirmPassword: "", country: "KE" });
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -93,7 +93,7 @@ export default function CustomerRegisterPage() {
         email: form.email,
         phone: form.phone ? `${countryData?.dialCode || ""} ${form.phone}`.trim() : "",
         country: form.country,
-        currency: countryData?.currency || "USD",
+        currency: countryData?.currency || "KES",
         role: "customer",
         emailVerified: false,
         createdAt: new Date().toISOString(),
@@ -254,7 +254,7 @@ export default function CustomerRegisterPage() {
                   phoneNumber={form.phone}
                   onCountryChange={(code) => setForm(prev => ({ ...prev, country: code }))}
                   onPhoneChange={(val) => setForm(prev => ({ ...prev, phone: val }))}
-                  placeholder="555 0199"
+                  placeholder="712 345 678"
                   required
                 />
                 <p className="text-[10px] text-secondary-400 mt-1">

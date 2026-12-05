@@ -12,8 +12,9 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Camera, Upload, X, Plus, Clock, DollarSign, Trash2,
   GripVertical, ExternalLink, ImageIcon, Edit2, Check,
-  Briefcase, Star, Info, ChevronRight, Sparkles
+  Briefcase, Star, Info, ChevronRight, Sparkles, MapPin, Crosshair
 } from "lucide-react";
+import { getCurrentBrowserLocation, reverseGeocodeKenya, geocodeKenyaAddress } from "@/lib/geo";
 import Image from "next/image";
 import Link from "next/link";
 import BeforeAfterSlider, { BeforeAfterProject } from "@/components/ui/BeforeAfterSlider";
@@ -67,8 +68,11 @@ export default function ProviderProfilePage() {
     hourlyRate: "",
     photoURL: "",
     bannerURL: "",
-    currency: "USD",
+    currency: "KES",
+    latitude: null as number | null,
+    longitude: null as number | null,
   });
+  const [detectingGps, setDetectingGps] = useState(false);
 
   const [portfolioURLs, setPortfolioURLs] = useState<string[]>([]);
   const [serviceCards, setServiceCards] = useState<ServiceCard[]>([]);
@@ -120,7 +124,9 @@ export default function ProviderProfilePage() {
             hourlyRate: data.hourlyRate || "",
             photoURL: data.photoURL || user.photoURL || "",
             bannerURL: data.bannerURL || "",
-            currency: data.currency || "USD",
+            currency: data.currency || "KES",
+            latitude: typeof data.latitude === "number" ? data.latitude : null,
+            longitude: typeof data.longitude === "number" ? data.longitude : null,
           });
           setPortfolioURLs(data.portfolioURLs || []);
           setServiceCards(data.serviceCards || []);
@@ -163,18 +169,51 @@ export default function ProviderProfilePage() {
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
+  const handleDetectGps = async () => {
+    setDetectingGps(true);
+    try {
+      const coords = await getCurrentBrowserLocation();
+      const areaName = await reverseGeocodeKenya(coords.lat, coords.lng);
+      setFormData(prev => ({
+        ...prev,
+        latitude: coords.lat,
+        longitude: coords.lng,
+        location: prev.location?.trim() ? prev.location : areaName,
+      }));
+      showMsg(`GPS pinned! Detected area: ${areaName}`);
+    } catch (err: any) {
+      showMsg(err?.message || "Failed to detect GPS location.", false);
+    } finally {
+      setDetectingGps(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user?.uid) return;
     setSaving(true);
     try {
+      let lat = formData.latitude;
+      let lng = formData.longitude;
+      if ((lat === null || lng === null) && formData.location?.trim()) {
+        const coords = await geocodeKenyaAddress(formData.location.trim());
+        if (coords) {
+          lat = coords.lat;
+          lng = coords.lng;
+        }
+      }
+
       await setDoc(doc(db, "providers", user.uid), {
         ...formData,
+        ...(lat !== null && lng !== null ? { latitude: lat, longitude: lng } : {}),
         portfolioURLs,
         serviceCards,
         beforeAfterProjects,
         updatedAt: new Date().toISOString(),
       }, { merge: true });
+      if (lat !== null && lng !== null) {
+        setFormData(prev => ({ ...prev, latitude: lat, longitude: lng }));
+      }
       showMsg("Profile saved successfully!");
     } catch {
       showMsg("Failed to save profile. Please try again.", false);
@@ -573,8 +612,24 @@ export default function ProviderProfilePage() {
                 </div>
                 <div className="grid md:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <label className="text-sm font-medium">Service Location / City</label>
-                    <Input name="location" value={formData.location} onChange={handleChange} placeholder="e.g. Nairobi, Kenya" />
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-sm font-medium">Service Location / Estate (Kenya)</label>
+                      <button
+                        type="button"
+                        onClick={handleDetectGps}
+                        disabled={detectingGps}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-primary-600 hover:text-primary-700 disabled:opacity-50"
+                      >
+                        <Crosshair className={`w-3.5 h-3.5 ${detectingGps ? "animate-spin" : ""}`} />
+                        {detectingGps ? "Pinning GPS..." : "Use Current GPS"}
+                      </button>
+                    </div>
+                    <Input name="location" value={formData.location} onChange={handleChange} placeholder="e.g. Westlands, Nairobi" />
+                    {formData.latitude !== null && formData.longitude !== null && (
+                      <p className="text-[11px] text-emerald-600 font-medium flex items-center gap-1">
+                        <MapPin className="w-3 h-3" /> GPS verified ({formData.latitude.toFixed(4)}, {formData.longitude.toFixed(4)}) — eligible for Nearby & Instant Dispatch
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-2">
                     <label className="text-sm font-medium">Contact Phone (Global)</label>

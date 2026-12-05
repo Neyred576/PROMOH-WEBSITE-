@@ -1,10 +1,10 @@
 "use client";
 
 import React from "react";
-import { Check, Clock, Play, CheckCircle2, CreditCard, XCircle } from "lucide-react";
+import { Check, Clock, Play, CheckCircle2, CreditCard, XCircle, Navigation } from "lucide-react";
 
 interface BookingStatusStepperProps {
-  status: "pending" | "accepted" | "in_progress" | "completed" | "cancelled" | "rejected" | string;
+  status: "pending" | "accepted" | "en_route" | "in_progress" | "completed" | "cancelled" | "rejected" | string;
   paymentStatus?: "unpaid" | "paid" | "pending" | string;
   className?: string;
   compact?: boolean;
@@ -13,6 +13,7 @@ interface BookingStatusStepperProps {
 const STEPS = [
   { key: "pending", label: "Requested", icon: Clock },
   { key: "accepted", label: "Accepted", icon: Check },
+  { key: "en_route", label: "On The Way", icon: Navigation },
   { key: "in_progress", label: "In Progress", icon: Play },
   { key: "completed", label: "Completed", icon: CheckCircle2 },
   { key: "paid", label: "Paid", icon: CreditCard },
@@ -37,12 +38,13 @@ export default function BookingStatusStepper({
     );
   }
 
-  // Calculate current active step index (0-4)
+  // Calculate current active step index (0-5)
   let activeIndex = 0;
   if (status === "accepted") activeIndex = 1;
-  else if (status === "in_progress") activeIndex = 2;
+  else if (status === "en_route") activeIndex = 2;
+  else if (status === "in_progress") activeIndex = 3;
   else if (status === "completed") {
-    activeIndex = paymentStatus === "paid" ? 4 : 3;
+    activeIndex = paymentStatus === "paid" ? 5 : 4;
   }
 
   return (
@@ -104,7 +106,8 @@ export default function BookingStatusStepper({
         <div className="mt-3 flex items-center justify-between text-[11px] text-secondary-500 bg-secondary-50/80 px-3 py-1.5 rounded-lg border border-secondary-100">
           <span>
             {status === "pending" && "Waiting for provider to accept this booking..."}
-            {status === "accepted" && "Provider confirmed! Ready for service appointment."}
+            {status === "accepted" && "Provider confirmed! Ready for dispatch."}
+            {status === "en_route" && "Provider is on the way to your location!"}
             {status === "in_progress" && "Work is underway."}
             {status === "completed" && paymentStatus !== "paid" && "Job finished! Ready for client review and payment."}
             {status === "completed" && paymentStatus === "paid" && "Booking completed and fully paid. Thank you!"}

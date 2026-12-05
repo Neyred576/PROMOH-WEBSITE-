@@ -19,19 +19,10 @@ import { Button } from "@/components/ui/Button";
 import { getDb } from "@/lib/firebase/client";
 import { doc, onSnapshot } from "firebase/firestore";
 
+import { POPULAR_KENYA_LOCATIONS } from "@/lib/geo";
+
 // ── 1. POPULAR CITIES BAR ──────────────────────────────────────────────────
-const DEFAULT_POPULAR_LOCATIONS = [
-  "Nairobi",
-  "Mombasa",
-  "Kisumu",
-  "Nakuru",
-  "Eldoret",
-  "Thika",
-  "Malindi",
-  "Kitale",
-  "Garissa",
-  "Nyeri",
-];
+const DEFAULT_POPULAR_LOCATIONS = POPULAR_KENYA_LOCATIONS;
 
 export function PopularCitiesBar() {
   const [locations, setLocations] = useState<string[]>(DEFAULT_POPULAR_LOCATIONS);

@@ -12,7 +12,17 @@ import {
   doc,
   updateDoc,
   addDoc,
+  runTransaction,
+  serverTimestamp,
 } from "firebase/firestore";
+import {
+  resolveProviderCoordinates,
+  calculateDistanceKm,
+  formatDistance,
+  estimateTravelMinutes,
+  getCurrentBrowserLocation,
+  reverseGeocodeKenya,
+} from "@/lib/geo";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
 import {
   ShieldAlert,
@@ -37,6 +47,8 @@ import {
   Copy,
   Check,
   X,
+  Crosshair,
+  Radar,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/currencies";
 import Link from "next/link";
@@ -71,6 +83,15 @@ export default function ProviderDashboardPage() {
     amount?: number;
   } | null>(null);
 
+  // Real-time Uber-style Dispatch Radar state
+  const [searchingDispatches, setSearchingDispatches] = useState<any[]>([]);
+  const [declinedDispatchIds, setDeclinedDispatchIds] = useState<Set<string>>(new Set());
+  const [acceptingDispatchId, setAcceptingDispatchId] = useState<string | null>(null);
+  const [dispatchError, setDispatchError] = useState<string | null>(null);
+  const [pinningGps, setPinningGps] = useState(false);
+  const seenDispatchIds = useRef<Set<string>>(new Set());
+  const isInitialDispatchLoad = useRef(true);
+
   // Tab & Search filters for Bookings
   const [selectedTab, setSelectedTab] = useState<BookingTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -101,16 +122,20 @@ export default function ProviderDashboardPage() {
         title:
           newStatus === "accepted"
             ? "✅ Booking Accepted!"
+            : newStatus === "en_route"
+            ? "🚗 Provider is On The Way!"
             : newStatus === "in_progress"
             ? "🚀 Service Started"
             : "Booking Update",
         message:
           newStatus === "accepted"
             ? `${providerData?.businessName || "Your provider"} accepted your booking request.`
+            : newStatus === "en_route"
+            ? `${providerData?.businessName || "Your provider"} is on the way to your location!`
             : newStatus === "in_progress"
             ? `${providerData?.businessName || "Your provider"} has started your service.`
             : `Your booking status has been updated to: ${newStatus.replace("_", " ")}`,
-        link: "/dashboard",
+        link: newStatus === "en_route" ? `/instant-request?bookingId=${id}` : "/dashboard",
         type: newStatus === "completed" ? "booking_completed" : "booking_update",
         read: false,
         createdAt: new Date().toISOString(),
@@ -218,6 +243,7 @@ export default function ProviderDashboardPage() {
         if (
           data.status === "pending" ||
           data.status === "accepted" ||
+          data.status === "en_route" ||
           data.status === "in_progress"
         ) {
           active++;
@@ -260,6 +286,236 @@ export default function ProviderDashboardPage() {
       unsubBookings();
     };
   }, [user?.uid]);
+
+  // Listen to live Uber-style searching dispatch_requests
+  useEffect(() => {
+    if (!user?.uid) return;
+    const dq = query(
+      collection(db, "dispatch_requests"),
+      where("status", "==", "searching")
+    );
+    const unsubDispatch = onSnapshot(dq, (snap) => {
+      const list: any[] = [];
+      const now = Date.now();
+      snap.docs.forEach((d) => {
+        const data = d.data();
+        if (data.customerId === user.uid) return; // Don't show own requests
+        if (data.expiresAt && new Date(data.expiresAt).getTime() < now) return;
+        list.push({ id: d.id, ...data });
+      });
+
+      if (!isInitialDispatchLoad.current) {
+        let shouldChime = false;
+        snap.docChanges().forEach((change) => {
+          if (change.type === "added" && !seenDispatchIds.current.has(change.doc.id)) {
+            const data = change.doc.data();
+            if (data.customerId !== user.uid) {
+              seenDispatchIds.current.add(change.doc.id);
+              shouldChime = true;
+            }
+          }
+        });
+        if (shouldChime) playNotificationChime();
+      } else {
+        snap.docs.forEach((d) => seenDispatchIds.current.add(d.id));
+      }
+      isInitialDispatchLoad.current = false;
+
+      list.sort(
+        (a, b) =>
+          new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+      setSearchingDispatches(list);
+    });
+    return () => unsubDispatch();
+  }, [user?.uid]);
+
+  // Stream live GPS coordinates while any booking is en_route
+  const hasEnRouteBooking = useMemo(
+    () => recentRequests.some((r) => r.status === "en_route"),
+    [recentRequests]
+  );
+
+  useEffect(() => {
+    if (!user?.uid || !hasEnRouteBooking) return;
+    if (typeof window === "undefined" || !("geolocation" in navigator)) return;
+
+    let lastWrite = 0;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const now = Date.now();
+        if (now - lastWrite < 8000) return; // Throttle Firestore writes to ~8s
+        lastWrite = now;
+
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+
+        updateDoc(doc(db, "providers", user.uid), {
+          latitude: lat,
+          longitude: lng,
+          lastSeen: new Date().toISOString(),
+        }).catch(() => {});
+
+        recentRequests
+          .filter((r) => r.status === "en_route")
+          .forEach((r) => {
+            updateDoc(doc(db, "bookings", r.id), {
+              providerLat: lat,
+              providerLng: lng,
+              locationUpdatedAt: new Date().toISOString(),
+            }).catch(() => {});
+          });
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [user?.uid, hasEnRouteBooking, recentRequests]);
+
+  const providerCoords = useMemo(() => {
+    if (!providerData || !user?.uid) return null;
+    return resolveProviderCoordinates({ id: user.uid, ...providerData });
+  }, [providerData, user?.uid]);
+
+  // Filter incoming dispatches within radiusKm
+  const nearbyDispatches = useMemo(() => {
+    if (!providerData || providerData.isOnline === false) return [];
+    return searchingDispatches
+      .filter((d) => !declinedDispatchIds.has(d.id))
+      .map((d) => {
+        let distanceKm: number | null = null;
+        if (
+          providerCoords &&
+          typeof d.latitude === "number" &&
+          typeof d.longitude === "number"
+        ) {
+          distanceKm = calculateDistanceKm(
+            providerCoords.lat,
+            providerCoords.lng,
+            d.latitude,
+            d.longitude
+          );
+        }
+        return { ...d, distanceKm };
+      })
+      .filter((d) => {
+        if (d.distanceKm !== null && typeof d.radiusKm === "number") {
+          return d.distanceKm <= d.radiusKm;
+        }
+        return true;
+      });
+  }, [searchingDispatches, declinedDispatchIds, providerCoords, providerData]);
+
+  const handlePinProviderGps = async () => {
+    if (!user?.uid) return;
+    setPinningGps(true);
+    try {
+      const coords = await getCurrentBrowserLocation();
+      const areaName = await reverseGeocodeKenya(coords.lat, coords.lng);
+      await updateDoc(doc(db, "providers", user.uid), {
+        latitude: coords.lat,
+        longitude: coords.lng,
+        ...(providerData?.location ? {} : { location: areaName }),
+        isOnline: true,
+        lastSeen: new Date().toISOString(),
+      });
+    } catch (err: any) {
+      alert(err?.message || "Could not get GPS location.");
+    } finally {
+      setPinningGps(false);
+    }
+  };
+
+  const handleAcceptDispatch = async (dispatchReq: any) => {
+    if (!user?.uid || !providerData) return;
+    setAcceptingDispatchId(dispatchReq.id);
+    setDispatchError(null);
+
+    const providerName =
+      providerData.businessName ||
+      `${providerData.firstName || ""} ${providerData.lastName || ""}`.trim() ||
+      user.displayName ||
+      "Verified Pro";
+
+    try {
+      const pCoords = providerCoords;
+      const newBookingRef = doc(collection(db, "bookings"));
+
+      await runTransaction(db, async (tx) => {
+        const dRef = doc(db, "dispatch_requests", dispatchReq.id);
+        const dSnap = await tx.get(dRef);
+        if (!dSnap.exists() || dSnap.data().status !== "searching") {
+          throw new Error("This request was already claimed by another pro.");
+        }
+
+        const todayStr = new Date().toISOString().split("T")[0];
+
+        tx.set(newBookingRef, {
+          isInstantDispatch: true,
+          dispatchId: dispatchReq.id,
+          customerId: dispatchReq.customerId,
+          customerName: dispatchReq.customerName || "Customer",
+          customerEmail: dispatchReq.customerEmail || "",
+          providerId: user.uid,
+          providerName,
+          service: dispatchReq.service || "Service Request",
+          address: dispatchReq.address || "",
+          notes: dispatchReq.notes || "",
+          amount: dispatchReq.budget || null,
+          estimatedRate: dispatchReq.budget ? String(dispatchReq.budget) : (providerData.hourlyRate || "0"),
+          currency: dispatchReq.currency || providerData.currency || "KES",
+          date: todayStr,
+          time: "ASAP",
+          status: "accepted",
+          paymentStatus: "pending",
+          customerLat: dispatchReq.latitude ?? null,
+          customerLng: dispatchReq.longitude ?? null,
+          providerLat: pCoords?.lat ?? null,
+          providerLng: pCoords?.lng ?? null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+
+        tx.update(dRef, {
+          status: "matched",
+          acceptedByProviderId: user.uid,
+          providerName,
+          providerPhone: providerData.phone || "",
+          providerPhoto: providerData.photoURL || "",
+          providerLat: pCoords?.lat ?? null,
+          providerLng: pCoords?.lng ?? null,
+          bookingId: newBookingRef.id,
+          matchedAt: new Date().toISOString(),
+        });
+      });
+
+      // Notify customer
+      await addDoc(collection(db, "notifications"), {
+        userId: dispatchReq.customerId,
+        title: "🎉 Nearby Pro Matched!",
+        message: `${providerName} accepted your instant ${dispatchReq.service} request!`,
+        link: `/instant-request?bookingId=${newBookingRef.id}`,
+        type: "booking_update",
+        read: false,
+        createdAt: new Date().toISOString(),
+      }).catch(() => {});
+
+      // Social proof event
+      addDoc(collection(db, "public_activities"), {
+        type: "booking",
+        name: dispatchReq.customerName ? `${dispatchReq.customerName.split(" ")[0]} ${dispatchReq.customerName.split(" ")[1]?.[0] || ""}.`.trim() : "A customer",
+        city: dispatchReq.address ? dispatchReq.address.split(",")[0].trim() : "Kenya",
+        service: dispatchReq.service || "Service",
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+    } catch (err: any) {
+      setDispatchError(err?.message || "Failed to accept instant request.");
+      setTimeout(() => setDispatchError(null), 5000);
+    } finally {
+      setAcceptingDispatchId(null);
+    }
+  };
 
   const [checklistDismissed, setChecklistDismissed] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -307,7 +563,7 @@ export default function ProviderDashboardPage() {
   const completedChecklistCount = checklistItems.filter(i => i.done).length;
   const isAllChecklistDone = completedChecklistCount === checklistItems.length;
 
-  const currency = providerData?.currency || "USD";
+  const currency = providerData?.currency || "KES";
   const rating = providerData?.rating ? providerData.rating.toFixed(1) : "New";
   const isProfileComplete =
     providerData?.photoURL &&
@@ -322,7 +578,7 @@ export default function ProviderDashboardPage() {
   const activeCount = useMemo(
     () =>
       recentRequests.filter(
-        (r) => r.status === "accepted" || r.status === "in_progress"
+        (r) => r.status === "accepted" || r.status === "en_route" || r.status === "in_progress"
       ).length,
     [recentRequests]
   );
@@ -347,7 +603,7 @@ export default function ProviderDashboardPage() {
           : selectedTab === "pending"
           ? req.status === "pending"
           : selectedTab === "active"
-          ? req.status === "accepted" || req.status === "in_progress"
+          ? req.status === "accepted" || req.status === "en_route" || req.status === "in_progress"
           : selectedTab === "completed"
           ? req.status === "completed"
           : req.status === "rejected" || req.status === "cancelled";
@@ -449,6 +705,28 @@ export default function ProviderDashboardPage() {
               }`}
             />
             <span>{providerData?.isOnline !== false ? "Online & Available" : "Offline / On Break"}</span>
+          </button>
+
+          {/* Live GPS Pin Button */}
+          <button
+            type="button"
+            onClick={handlePinProviderGps}
+            disabled={pinningGps}
+            className={`flex items-center gap-1.5 px-3 py-2 h-10 rounded-xl text-xs font-bold border transition-all shadow-xs cursor-pointer ${
+              typeof providerData?.latitude === "number"
+                ? "bg-primary-50 border-primary-200 text-primary-700 hover:bg-primary-100"
+                : "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 animate-pulse"
+            }`}
+            title="Pin your live GPS location to receive Uber-style nearby dispatch pings"
+          >
+            <Crosshair className={`w-3.5 h-3.5 ${pinningGps ? "animate-spin" : ""}`} />
+            <span>
+              {pinningGps
+                ? "Pinning..."
+                : typeof providerData?.latitude === "number"
+                ? "GPS Pinned ✓"
+                : "Pin My GPS"}
+            </span>
           </button>
 
           {!user?.isVerified && (
@@ -604,6 +882,86 @@ export default function ProviderDashboardPage() {
           </Button>
         </div>
       )}
+
+      {/* Incoming Uber-Style Nearby Instant Dispatch Pings */}
+      <AnimatePresence>
+        {nearbyDispatches.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            className="space-y-3"
+          >
+            {dispatchError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold flex items-center justify-between">
+                <span>{dispatchError}</span>
+                <button onClick={() => setDispatchError(null)} className="text-rose-500 hover:text-rose-800">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {nearbyDispatches.map((req) => (
+              <div
+                key={req.id}
+                className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-primary-600 text-white shadow-xl border border-emerald-300/40 flex flex-col md:flex-row md:items-center justify-between gap-4"
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center shrink-0 border border-white/30">
+                    <Radar className="w-6 h-6 text-white animate-pulse" />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full bg-white text-emerald-800 text-[10px] font-extrabold uppercase tracking-wider">
+                        ⚡ Instant Nearby Request
+                      </span>
+                      {req.distanceKm !== null && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-black/20 text-white text-xs font-bold flex items-center gap-1">
+                          <Navigation className="w-3 h-3" />
+                          {formatDistance(req.distanceKm)} • ~{estimateTravelMinutes(req.distanceKm)} min
+                        </span>
+                      )}
+                      {req.budget && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-amber-950 text-xs font-extrabold">
+                          Budget: {formatCurrency(Number(req.budget), req.currency || "KES")}
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-extrabold text-base sm:text-lg truncate">
+                      {req.service} needed at {req.address || "Kenya"}
+                    </h3>
+                    <p className="text-xs text-white/90 line-clamp-2">
+                      <strong>{req.customerName}:</strong> {req.notes}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    isLoading={acceptingDispatchId === req.id}
+                    onClick={() => handleAcceptDispatch(req)}
+                    className="bg-white text-emerald-800 hover:bg-emerald-50 font-extrabold text-xs h-10 px-5 shadow-md"
+                  >
+                    <CheckCircle className="w-4 h-4 mr-1.5" />
+                    Accept &amp; Claim Job
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      setDeclinedDispatchIds((prev) => new Set(prev).add(req.id))
+                    }
+                    className="text-white hover:bg-white/15 border border-white/30 text-xs h-10 px-3"
+                  >
+                    Decline
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Top Navigation Tabs */}
       <div className="flex items-center gap-2 border-b border-secondary-200 pb-2 overflow-x-auto -mx-3 sm:-mx-4 md:mx-0 px-3 sm:px-4 md:px-0">
@@ -933,6 +1291,8 @@ export default function ProviderDashboardPage() {
                                     ? "bg-amber-100 text-amber-800"
                                     : req.status === "accepted"
                                     ? "bg-blue-100 text-blue-800"
+                                    : req.status === "en_route"
+                                    ? "bg-teal-100 text-teal-800"
                                     : req.status === "in_progress"
                                     ? "bg-indigo-100 text-indigo-800"
                                     : req.status === "completed"
@@ -1088,9 +1448,41 @@ export default function ProviderDashboardPage() {
                                 </Button>
                               </div>
                             ) : req.status === "accepted" ? (
+                              <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+                                <Button
+                                  size="sm"
+                                  className="h-8 px-3 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
+                                  isLoading={updatingId === req.id}
+                                  onClick={() =>
+                                    handleUpdateBooking(
+                                      req.id,
+                                      "en_route",
+                                      req.customerId
+                                    )
+                                  }
+                                >
+                                  <Navigation className="w-3.5 h-3.5 mr-1" />
+                                  I&apos;m On My Way
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  className="h-8 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+                                  isLoading={updatingId === req.id}
+                                  onClick={() =>
+                                    handleUpdateBooking(
+                                      req.id,
+                                      "in_progress",
+                                      req.customerId
+                                    )
+                                  }
+                                >
+                                  Start Service
+                                </Button>
+                              </div>
+                            ) : req.status === "en_route" ? (
                               <Button
                                 size="sm"
-                                className="w-full sm:w-auto h-8 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+                                className="w-full sm:w-auto h-8 px-3 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
                                 isLoading={updatingId === req.id}
                                 onClick={() =>
                                   handleUpdateBooking(
@@ -1100,7 +1492,7 @@ export default function ProviderDashboardPage() {
                                   )
                                 }
                               >
-                                Start Service
+                                Arrived • Start Service
                               </Button>
                             ) : req.status === "in_progress" ? (
                               <Button

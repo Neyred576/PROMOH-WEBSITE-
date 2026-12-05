@@ -5,7 +5,7 @@ import { motion } from "framer-motion";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Card, CardContent } from "@/components/ui/Card";
-import { Search, MapPin, ShieldCheck, Star, ArrowRight, AlertTriangle, Zap, Wrench, SprayCan, GraduationCap, Camera, Car, Hammer, Paintbrush, Package, Scissors, Monitor, Home as HomeIcon } from "lucide-react";
+import { Search, MapPin, ShieldCheck, Star, ArrowRight, AlertTriangle, Zap, Wrench, SprayCan, GraduationCap, Camera, Car, Hammer, Paintbrush, Package, Scissors, Monitor, Home as HomeIcon, Crosshair } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -97,12 +97,26 @@ export function HeroInteractive() {
           <MapPin className="absolute left-4 w-5 h-5 text-secondary-400 pointer-events-none" />
           <Input
             id="search-location"
-            placeholder="Location (city, country)"
+            placeholder="Estate, town or city (e.g. Westlands, Nairobi)"
             value={locationQuery}
             onChange={(e) => setLocationQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
-            className="border-0 bg-transparent shadow-none focus-visible:ring-0 pl-12 h-14 text-base rounded-full"
+            className="border-0 bg-transparent shadow-none focus-visible:ring-0 pl-12 pr-24 h-14 text-base rounded-full"
           />
+          <button
+            type="button"
+            onClick={() => {
+              const params = new URLSearchParams();
+              params.set("nearMe", "true");
+              if (searchQuery.trim()) params.set("q", searchQuery.trim());
+              router.push(`/search?${params.toString()}`);
+            }}
+            className="absolute right-2 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1 transition-colors"
+            title="Find closest professionals using GPS"
+          >
+            <Crosshair className="w-3.5 h-3.5" />
+            <span>Near Me</span>
+          </button>
         </div>
         <Button id="search-btn" size="lg" className="h-14 px-8 md:w-auto w-full rounded-full shadow-lg shadow-primary-500/25 transition-transform hover:scale-105 active:scale-95" onClick={handleSearch}>
           <Search className="w-4 h-4 mr-2" /> Search

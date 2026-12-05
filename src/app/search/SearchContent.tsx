@@ -14,8 +14,19 @@ import { Button } from "@/components/ui/Button";
 import {
   Search, MapPin, Star, ShieldCheck, SlidersHorizontal, X, Heart,
   Zap, Wrench, SprayCan, GraduationCap, Camera, Car, Hammer,
-  Paintbrush, Package, Scissors, Monitor, Home as HomeIcon, Award, Briefcase
+  Paintbrush, Package, Scissors, Monitor, Home as HomeIcon, Award, Briefcase,
+  Crosshair, Navigation, Clock
 } from "lucide-react";
+import {
+  Coordinates,
+  getCurrentBrowserLocation,
+  resolveProviderCoordinates,
+  resolveCoordinatesFromText,
+  calculateDistanceKm,
+  formatDistance,
+  estimateTravelMinutes,
+} from "@/lib/geo";
+import { formatCurrency } from "@/lib/currencies";
 import Link from "next/link";
 import Image from "next/image";
 import Navbar from "@/components/layout/Navbar";
@@ -48,6 +59,10 @@ interface Provider {
   isOnline?: boolean;
   lastSeen?: any;
   availability?: any;
+  latitude?: number;
+  longitude?: number;
+  currency?: string;
+  distanceKm?: number;
 }
 
 const TODAY_KEY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date().getDay()];
@@ -88,7 +103,12 @@ export default function SearchContent() {
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [onlineOnly, setOnlineOnly] = useState(false);
   const [availableTodayOnly, setAvailableTodayOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<"rating" | "price_asc" | "price_desc" | "reviews" | "name">("rating");
+  const [sortBy, setSortBy] = useState<"nearest" | "rating" | "price_asc" | "price_desc" | "reviews" | "name">(
+    searchParams.get("nearMe") === "true" ? "nearest" : "rating"
+  );
+  const [userLocation, setUserLocation] = useState<Coordinates | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
   const [minRating, setMinRating] = useState(0);
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
@@ -155,8 +175,36 @@ export default function SearchContent() {
       if (maxPrice) results = results.filter(p => Number(p.hourlyRate) <= Number(maxPrice));
       if (minPrice) results = results.filter(p => Number(p.hourlyRate) >= Number(minPrice));
 
+      // Resolve reference point for distance calculation (GPS if active, otherwise location query)
+      const referencePoint =
+        userLocation ||
+        (location ? resolveCoordinatesFromText(location) : null);
+
+      if (referencePoint) {
+        results = results.map(p => {
+          const coords = resolveProviderCoordinates(p);
+          if (!coords) return p;
+          return {
+            ...p,
+            distanceKm: calculateDistanceKm(
+              referencePoint.lat,
+              referencePoint.lng,
+              coords.lat,
+              coords.lng
+            ),
+          };
+        });
+      }
+
       // Dynamic sorting
-      if (sortBy === "rating") {
+      if (sortBy === "nearest") {
+        results.sort((a, b) => {
+          const da = typeof a.distanceKm === "number" ? a.distanceKm : 99999;
+          const dbDist = typeof b.distanceKm === "number" ? b.distanceKm : 99999;
+          if (da !== dbDist) return da - dbDist;
+          return (b.rating || 0) - (a.rating || 0);
+        });
+      } else if (sortBy === "rating") {
         results.sort((a, b) => (b.rating || 0) - (a.rating || 0));
       } else if (sortBy === "price_asc") {
         results.sort((a, b) => (Number(a.hourlyRate) || 0) - (Number(b.hourlyRate) || 0));
@@ -175,7 +223,28 @@ export default function SearchContent() {
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, locationQuery, verifiedOnly, onlineOnly, availableTodayOnly, minRating, maxPrice, minPrice, sortBy]);
+  }, [searchQuery, locationQuery, verifiedOnly, onlineOnly, availableTodayOnly, minRating, maxPrice, minPrice, sortBy, userLocation]);
+
+  const handleUseNearMe = useCallback(async () => {
+    setLocatingGps(true);
+    setGpsError(null);
+    try {
+      const coords = await getCurrentBrowserLocation();
+      setUserLocation(coords);
+      setLocationQuery("");
+      setSortBy("nearest");
+    } catch (err: any) {
+      setGpsError(err?.message || "Could not access GPS location.");
+    } finally {
+      setLocatingGps(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (searchParams.get("nearMe") === "true" && !userLocation) {
+      handleUseNearMe();
+    }
+  }, [searchParams, userLocation, handleUseNearMe]);
 
   useEffect(() => { fetchProviders(); }, [fetchProviders]);
 
@@ -212,12 +281,14 @@ export default function SearchContent() {
     }
   };
 
-  const activeFilters = verifiedOnly || onlineOnly || minRating > 0 || !!maxPrice || !!minPrice || sortBy !== "rating";
+  const activeFilters = verifiedOnly || onlineOnly || availableTodayOnly || !!userLocation || minRating > 0 || !!maxPrice || !!minPrice || sortBy !== "rating";
 
   const resetAllFilters = () => {
     setVerifiedOnly(false);
     setOnlineOnly(false);
     setAvailableTodayOnly(false);
+    setUserLocation(null);
+    setGpsError(null);
     setMinRating(0);
     setMaxPrice("");
     setMinPrice("");
@@ -255,11 +326,28 @@ export default function SearchContent() {
               <Input
                 id="location-input"
                 value={locationQuery}
-                onChange={e => setLocationQuery(e.target.value)}
+                onChange={e => {
+                  setLocationQuery(e.target.value);
+                  if (userLocation) setUserLocation(null);
+                }}
                 onKeyDown={e => e.key === "Enter" && handleSearch()}
-                placeholder="City, country..."
-                className="border-0 shadow-none focus-visible:ring-0 pl-12 bg-transparent h-12"
+                placeholder={userLocation ? "📍 Using your live GPS location" : "Estate, town or city in Kenya..."}
+                className="border-0 shadow-none focus-visible:ring-0 pl-12 pr-28 bg-transparent h-12"
               />
+              <button
+                type="button"
+                onClick={handleUseNearMe}
+                disabled={locatingGps}
+                className={`absolute right-2 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all border ${
+                  userLocation
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                }`}
+                title="Sort professionals by distance from your GPS location"
+              >
+                <Crosshair className={`w-3.5 h-3.5 ${locatingGps ? "animate-spin" : ""}`} />
+                <span>{locatingGps ? "Locating..." : userLocation ? "Near Me ✓" : "Near Me"}</span>
+              </button>
             </div>
             <Button id="search-btn" onClick={handleSearch} className="h-12 px-8">
               <Search className="w-4 h-4 mr-2" /> Search
@@ -289,6 +377,7 @@ export default function SearchContent() {
                       onChange={(e) => setSortBy(e.target.value as any)}
                       className="h-9 px-3 border border-secondary-300 rounded-lg text-sm bg-white text-secondary-800 focus:outline-none focus:border-primary-500 font-medium"
                     >
+                      <option value="nearest">Nearest First 📍</option>
                       <option value="rating">Highest Rated ★</option>
                       <option value="price_asc">Price: Low to High</option>
                       <option value="price_desc">Price: High to Low</option>
@@ -308,7 +397,7 @@ export default function SearchContent() {
                     </div>
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-secondary-500 uppercase tracking-wider block mb-2">Price Range ($/hr)</label>
+                    <label className="text-xs font-semibold text-secondary-500 uppercase tracking-wider block mb-2">Price Range (KES/hr)</label>
                     <div className="flex gap-2 items-center">
                       <Input type="number" value={minPrice} onChange={e => setMinPrice(e.target.value)}
                         placeholder="Min" className="w-24 h-9 text-sm bg-white" />
@@ -397,6 +486,31 @@ export default function SearchContent() {
 
           {/* Results */}
           <div className="flex-1 min-w-0">
+            {gpsError && (
+              <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center justify-between">
+                <span>{gpsError}</span>
+                <button onClick={() => setGpsError(null)} className="text-amber-600 hover:text-amber-800"><X className="w-4 h-4" /></button>
+              </div>
+            )}
+
+            {/* Uber-Style Instant Match Callout */}
+            <div className="mb-6 bg-gradient-to-r from-emerald-600 via-teal-600 to-primary-600 rounded-2xl p-4 sm:p-5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center shrink-0">
+                  <Navigation className="w-5 h-5 text-white animate-pulse" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-sm sm:text-base">Need a pro right now? Try Instant Dispatch</h3>
+                  <p className="text-xs text-white/90">Broadcast your location once and let the closest online verified pro in Kenya accept immediately.</p>
+                </div>
+              </div>
+              <Link href={`/instant-request${searchQuery ? `?service=${encodeURIComponent(searchQuery)}` : ""}`} className="shrink-0">
+                <Button className="bg-white text-emerald-800 hover:bg-emerald-50 font-bold text-xs h-9 px-4 w-full sm:w-auto">
+                  ⚡ Find Nearest Pro Now
+                </Button>
+              </Link>
+            </div>
+
             <div className="flex items-center justify-between mb-6">
               <p className="text-secondary-500 font-medium">
                 {loading ? "Searching..." : `${providers.length} professional${providers.length !== 1 ? "s" : ""} found`}
@@ -433,7 +547,7 @@ export default function SearchContent() {
               </div>
             ) : showMap ? (
               <div className="h-[700px] w-full relative z-0">
-                <ProviderMap providers={providers} />
+                <ProviderMap providers={providers} userLocation={userLocation} />
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-6">
@@ -491,17 +605,24 @@ export default function SearchContent() {
                               {provider.businessName || `${provider.firstName} ${provider.lastName}`}
                             </h3>
                             <p className="text-sm text-secondary-500 mt-0.5 truncate">{provider.servicesOffered}</p>
-                            <div className="flex items-center gap-3 mt-2 text-xs text-secondary-400">
+                            <div className="flex items-center flex-wrap gap-3 mt-2 text-xs text-secondary-400">
                               <span className="flex items-center gap-1">
-                                <MapPin className="w-3 h-3" />{provider.location || "N/A"}
+                                <MapPin className="w-3 h-3" />{provider.location || "Kenya"}
                               </span>
+                              {typeof provider.distanceKm === "number" && (
+                                <span className="flex items-center gap-1 text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-bold">
+                                  <Navigation className="w-3 h-3" /> {formatDistance(provider.distanceKm)}
+                                  <span className="text-emerald-400">•</span>
+                                  <Clock className="w-2.5 h-2.5" /> ~{estimateTravelMinutes(provider.distanceKm)}m
+                                </span>
+                              )}
                               <span className="flex items-center gap-1 text-green-600 font-semibold">
                                 <Award className="w-3 h-3" />{trustScore}/100
                               </span>
                             </div>
                             <div className="flex items-center justify-between mt-3">
                               {provider.hourlyRate && (
-                                <span className="font-bold text-primary-700">${provider.hourlyRate}/hr</span>
+                                <span className="font-bold text-primary-700">{formatCurrency(Number(provider.hourlyRate), provider.currency || "KES")}/hr</span>
                               )}
                               {provider.reviewCount ? (
                                 <span className="text-xs text-secondary-400">{provider.reviewCount} review{provider.reviewCount !== 1 ? "s" : ""}</span>

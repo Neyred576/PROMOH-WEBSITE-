@@ -14,6 +14,7 @@ import Image from "next/image";
 import { CheckCircle, Eye, EyeOff, AlertCircle, Loader2 } from "lucide-react";
 import { COUNTRIES } from "@/lib/currencies";
 import PhoneInput from "@/components/ui/PhoneInput";
+import { geocodeKenyaAddress } from "@/lib/geo";
 
 const SERVICE_CATEGORIES = ["Electricians", "Plumbers", "Cleaners", "Tutors", "Photographers", "Mechanics", "Carpenters", "Painters", "Movers", "Beauty Professionals", "IT Specialists", "Home Repair", "Other"];
 
@@ -32,7 +33,7 @@ function validatePassword(password: string) {
 export default function ProviderRegisterPage() {
   const [form, setForm] = useState({
     firstName: "", lastName: "", businessName: "", email: "", phone: "",
-    password: "", confirmPassword: "", country: "US", city: "", serviceCategory: ""
+    password: "", confirmPassword: "", country: "KE", city: "", serviceCategory: ""
   });
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
@@ -101,6 +102,8 @@ export default function ProviderRegisterPage() {
         isOnline: true,
       }, { merge: true });
 
+      const coords = form.city ? await geocodeKenyaAddress(form.city).catch(() => null) : null;
+
       await setDoc(doc(db, "providers", cred.user.uid), {
         businessName: form.businessName,
         displayName,
@@ -110,7 +113,8 @@ export default function ProviderRegisterPage() {
         phone: form.phone ? `${countryData?.dialCode || ""} ${form.phone}`.trim() : "",
         country: form.country,
         location: `${form.city}, ${countryData?.name || form.country}`,
-        currency: countryData?.currency || "USD",
+        ...(coords ? { latitude: coords.lat, longitude: coords.lng } : {}),
+        currency: countryData?.currency || "KES",
         servicesOffered: form.serviceCategory,
         isVerified: false,
         status: "Pending",
@@ -216,7 +220,7 @@ export default function ProviderRegisterPage() {
                   phoneNumber={form.phone}
                   onCountryChange={(code) => setForm((prev) => ({ ...prev, country: code }))}
                   onPhoneChange={(val) => setForm((prev) => ({ ...prev, phone: val }))}
-                  placeholder="555 0199"
+                  placeholder="712 345 678"
                   required
                 />
                 <p className="text-[10px] text-secondary-400 mt-1">
@@ -233,8 +237,8 @@ export default function ProviderRegisterPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="text-sm font-medium text-secondary-700 block mb-1">City</label>
-                  <Input value={form.city} onChange={set("city")} required placeholder="Your City"
+                  <label className="text-sm font-medium text-secondary-700 block mb-1">City / Town / Estate</label>
+                  <Input value={form.city} onChange={set("city")} required placeholder="e.g. Westlands, Nairobi"
                     className="bg-white border-secondary-300 text-secondary-900 placeholder:text-secondary-400 focus-visible:ring-primary-500" />
                 </div>
               </div>

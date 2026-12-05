@@ -10,8 +10,9 @@ import { Button } from "@/components/ui/Button";
 import {
   Search, Heart, Clock, Star, MapPin, ShieldCheck, LogOut, MessageSquare,
   XCircle, CreditCard, CalendarCheck, LifeBuoy, User, Settings, Bell,
-  ArrowRight, Receipt, DollarSign, Calendar, AlertTriangle, Sparkles, X, Check
+  ArrowRight, Receipt, DollarSign, Calendar, AlertTriangle, Sparkles, X, Check, Navigation
 } from "lucide-react";
+import { calculateDistanceKm, formatDistance, estimateTravelMinutes } from "@/lib/geo";
 import Link from "next/link";
 import Image from "next/image";
 import ReviewModal from "@/components/reviews/ReviewModal";
@@ -58,7 +59,7 @@ export default function CustomerDashboard() {
       snapshot.forEach(docSnap => {
         const data = docSnap.data();
         bookings.push({ id: docSnap.id, ...data });
-        if (data.status === "pending" || data.status === "accepted" || data.status === "in_progress") {
+        if (data.status === "pending" || data.status === "accepted" || data.status === "en_route" || data.status === "in_progress") {
           active++;
         }
       });
@@ -376,7 +377,7 @@ export default function CustomerDashboard() {
                     {allBookings
                       .filter((booking) => {
                         if (bookingFilter === "all") return true;
-                        if (bookingFilter === "active") return booking.status === "accepted" || booking.status === "in_progress";
+                        if (bookingFilter === "active") return booking.status === "accepted" || booking.status === "en_route" || booking.status === "in_progress";
                         return booking.status === bookingFilter;
                       })
                       .map((booking, index) => (
@@ -422,14 +423,42 @@ export default function CustomerDashboard() {
                             <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full ${
                               booking.status === 'pending' ? 'bg-amber-100 text-amber-800' :
                               booking.status === 'accepted' ? 'bg-blue-100 text-blue-800' :
+                              booking.status === 'en_route' ? 'bg-teal-100 text-teal-800 animate-pulse' :
                               booking.status === 'in_progress' ? 'bg-indigo-100 text-indigo-800' :
                               booking.status === 'completed' ? 'bg-green-100 text-green-800' :
                               'bg-red-100 text-red-800'
                             }`}>
-                              {booking.status.replace("_", " ")}
+                              {booking.status === "en_route" ? "🚗 On The Way" : booking.status.replace("_", " ")}
                             </span>
                             
+                            {typeof booking.customerLat === "number" &&
+                              typeof booking.customerLng === "number" &&
+                              typeof booking.providerLat === "number" &&
+                              typeof booking.providerLng === "number" &&
+                              (booking.status === "accepted" || booking.status === "en_route") && (
+                                <span className="text-[11px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-full">
+                                  {(() => {
+                                    const d = calculateDistanceKm(
+                                      booking.customerLat,
+                                      booking.customerLng,
+                                      booking.providerLat,
+                                      booking.providerLng
+                                    );
+                                    return `${formatDistance(d)} • ~${estimateTravelMinutes(d)}m`;
+                                  })()}
+                                </span>
+                              )}
+
                             <div className="flex flex-wrap items-center gap-2 mt-2">
+                              {/* Live Map Track Action */}
+                              {(booking.status === "en_route" || (booking.isInstantDispatch && booking.status === "accepted")) && (
+                                <Link href={`/instant-request?bookingId=${booking.id}`}>
+                                  <Button size="sm" className="h-8 px-3 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold">
+                                    <Navigation className="w-3.5 h-3.5 mr-1" /> Track Live Map
+                                  </Button>
+                                </Link>
+                              )}
+
                               {/* Chat Action */}
                               <Link href={`/chat?provider=${booking.providerId}`}>
                                 <Button size="sm" variant="outline" className="h-8 px-2 text-secondary-600">

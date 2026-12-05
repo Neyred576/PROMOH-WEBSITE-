@@ -33,20 +33,35 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 relative z-10 text-center flex flex-col items-center">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 backdrop-blur-md text-primary-700 text-sm font-semibold mb-6 border border-primary-100 shadow-sm animate-fade-in-up">
             <ShieldCheck className="w-4 h-4 text-primary-600" />
-            <span>100% Verified Professionals Across Kenya</span>
+            <span>100% Verified Professionals Across Kenya 🇰🇪</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-7xl font-extrabold tracking-tight text-secondary-900 max-w-4xl leading-tight animate-fade-in-up" style={{ animationDelay: '100ms' }}>
             Find Trusted Professionals{" "}
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary-600 to-indigo-600">Anywhere.</span>
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary-600 to-indigo-600">Near You.</span>
           </h1>
 
           <p className="mt-4 sm:mt-6 text-base sm:text-xl text-secondary-600 max-w-2xl animate-fade-in-up px-2 sm:px-0" style={{ animationDelay: '200ms' }}>
-            Find. Compare. Chat. Book. Done. Kenya's most trusted marketplace for hiring local service experts.
+            Find. Compare. Chat. Book. Done. Kenya&apos;s trusted marketplace for hiring nearby verified service experts in minutes.
           </p>
 
           {/* Client-side search and pills */}
           <HeroInteractive />
+
+          {/* Uber-Style Instant Request CTA */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3 animate-fade-in-up">
+            <Link href="/instant-request">
+              <Button className="rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold px-6 py-2.5 h-auto shadow-lg shadow-emerald-600/20 flex items-center gap-2 transition-transform hover:scale-105">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white" />
+                </span>
+                ⚡ Request Nearest Pro Now (Uber-Style)
+                <ArrowRight className="w-4 h-4" />
+              </Button>
+            </Link>
+          </div>
+
           <PopularCitiesBar />
         </div>
       </section>

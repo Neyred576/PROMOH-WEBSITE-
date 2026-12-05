@@ -61,7 +61,9 @@ service cloud.firestore {
         )
       );
       allow create: if isAuthenticated() && (
-        request.resource.data.customerId == request.auth.uid
+        request.resource.data.customerId == request.auth.uid ||
+        (request.resource.data.isInstantDispatch == true &&
+         request.resource.data.providerId == request.auth.uid)
       );
       allow update: if isAdmin() || (
         isAuthenticated() && (
@@ -153,7 +155,9 @@ service cloud.firestore {
     match /reviews/{reviewId} {
       allow read: if true;
       allow create: if isAuthenticated() && (
-        request.resource.data.customerId == request.auth.uid
+        request.resource.data.customerId == request.auth.uid ||
+        (request.resource.data.isInstantDispatch == true &&
+         request.resource.data.providerId == request.auth.uid)
       );
       allow update, delete: if isAdmin() || (
         isAuthenticated() && resource.data.customerId == request.auth.uid
@@ -193,6 +197,23 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isAuthenticated();
       allow update, delete: if isAdmin();
+    }
+
+    // ==========================================
+    // 14. Uber-Style Instant Dispatch Requests
+    // ==========================================
+    match /dispatch_requests/{requestId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.customerId == request.auth.uid;
+      allow update: if isAdmin() || (
+        isAuthenticated() && (
+          resource.data.customerId == request.auth.uid ||
+          (resource.data.status == "searching" &&
+           request.resource.data.status == "matched" &&
+           request.resource.data.acceptedByProviderId == request.auth.uid)
+        )
+      );
+      allow delete: if isAdmin();
     }
 
     // ==========================================

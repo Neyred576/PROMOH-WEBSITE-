@@ -74,6 +74,10 @@ export default function RealtimeNotificationListener() {
           if (newStatus === "accepted") {
             title = "🎉 Booking Accepted!";
             message = `${data.providerName || "Your provider"} accepted your booking request for ${data.service || "service"}!`;
+          } else if (newStatus === "en_route") {
+            title = "🚗 Pro is On The Way!";
+            message = `${data.providerName || "Your provider"} is heading to your location now!`;
+            link = `/instant-request?bookingId=${id}`;
           } else if (newStatus === "in_progress") {
             title = "🚀 Service Started";
             message = `${data.providerName || "Your provider"} has started working on your service.`;
